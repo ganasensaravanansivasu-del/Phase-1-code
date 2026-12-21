@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+checkpoints/
+results/
+pinn_checkpoints/
+*.png
+!pinn_results/*.png

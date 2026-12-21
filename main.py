@@ -1,57 +1,36 @@
-"""
-=============================================================================
-main.py — Main Training Script (Single Network, CPU Only)
-=============================================================================
+"""Train the coupled W/Cu monoblock PINN with DeepXDE.
+
 Usage:
     python main.py
-=============================================================================
+    python main.py --smoke
 """
 
-import torch
-import numpy as np
-import os
+import argparse
 
-from config import DEVICE, RANDOM_SEED, print_config
-from network_updated import PINNModel
-from sampling_updated import prepare_data
-from trainer import train_model
+from runtime import configure_runtime
+from config import print_config, smoke_overrides
+from geometry import prepare_data
+from network import build_network
 from plotting import plot_all_results
+from train import train_model
 
-def set_seed(seed):
-    torch.manual_seed(seed)
-    np.random.seed(seed)
 
 def main():
-    set_seed(RANDOM_SEED)
-    print_config()
-    
-    print("\n" + "="*80)
-    print("  SINGLE NETWORK PINN TRAINING")
-    print("="*80 + "\n")
-    
-    # Prepare data
-    data = prepare_data()
-    
-    # Create model
-    model = PINNModel().to(DEVICE)
-    
-    # Count parameters
-    n_net, n_wts, n_total = model.count_parameters()
-    print(f"Network parameters: {n_net:,}")
-    print(f"Attention parameters: {n_wts:,}")
-    print(f"Total parameters: {n_total:,}\n")
-    
-    # Train
-    model, history = train_model(model, data)
-    
-    # Plot results
-    print("\nGenerating plots...")
-    plot_all_results(model, history, './results')
-    
-    print("\n" + "="*80)
-    print("  TRAINING COMPLETE")
-    print("  Model saved: checkpoints/pinn_final.pt")
-    print("="*80 + "\n")
+    parser = argparse.ArgumentParser(description="Train the monoblock PINN")
+    parser.add_argument("--smoke", action="store_true", help="Tiny verification run")
+    args = parser.parse_args()
 
-if __name__ == '__main__':
+    configure_runtime()
+    print_config()
+    overrides = smoke_overrides() if args.smoke else None
+
+    print("\nSINGLE NETWORK PINN TRAINING\n")
+    samples = prepare_data(counts=overrides)
+    net = build_network()
+    net, history = train_model(net, samples, overrides=overrides)
+    plot_all_results(net, history, "./results")
+    print("Training complete. Model saved: checkpoints/pinn_final.pt")
+
+
+if __name__ == "__main__":
     main()

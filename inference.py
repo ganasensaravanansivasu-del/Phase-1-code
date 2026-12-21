@@ -1,105 +1,92 @@
-"""
-=============================================================================
-inference.py — Load Model and Predict
-=============================================================================
+"""Load the trained network and predict temperature and displacement fields.
+
 Usage:
     python inference.py --checkpoint checkpoints/pinn_final.pt --field --time 5.0
-=============================================================================
 """
 
-import torch
-import numpy as np
 import argparse
-import matplotlib.pyplot as plt
 
-from config import DEVICE, L_REF, T_REF, DT_REF, U_REF, t_REF
-from network_updated import PINNModel
-from sampling_updated import in_domain_star, X_MAX_STAR, Y_MIN_STAR, Y_MAX_STAR
+import numpy as np
+import torch
+
+from config import DT_REF, L_REF, T_REF, U_REF, X_MAX_STAR, Y_MAX_STAR, Y_MIN_STAR, t_REF
+from geometry import in_domain
+from network import load_checkpoint
+
 
 def load_model(checkpoint_path):
-    """Load trained model"""
-    model = PINNModel().to(DEVICE)
-    checkpoint = torch.load(checkpoint_path, map_location=DEVICE)
-    model.load_state_dict(checkpoint['model_state_dict'])
-    model.eval()
-    return model
+    net, _ = load_checkpoint(checkpoint_path)
+    net.eval()
+    return net
 
-def predict_field(model, t_sec, resolution=100):
-    """Predict fields at given time"""
+
+def predict_field(net, t_sec, resolution=100):
     t_star = t_sec / t_REF
-    
     x_lin = np.linspace(0.0, X_MAX_STAR, resolution)
     y_lin = np.linspace(Y_MIN_STAR, Y_MAX_STAR, resolution)
-    XX_s, YY_s = np.meshgrid(x_lin, y_lin)
-    
-    Xf = XX_s.flatten()[:, None].astype(np.float32)
-    Yf = YY_s.flatten()[:, None].astype(np.float32)
-    Tf = np.full_like(Xf, t_star)
-    
-    mask = in_domain_star(Xf.flatten(), Yf.flatten())
-    
-    T_out = np.full(len(Xf), np.nan)
-    U_out = np.full(len(Xf), np.nan)
-    V_out = np.full(len(Xf), np.nan)
-    
+    XX, YY = np.meshgrid(x_lin, y_lin)
+    flat_x = XX.reshape(-1, 1).astype(np.float32)
+    flat_y = YY.reshape(-1, 1).astype(np.float32)
+    flat_t = np.full_like(flat_x, t_star)
+    mask = in_domain(flat_x.ravel(), flat_y.ravel())
+
+    temperature = np.full(flat_x.shape[0], np.nan)
+    u_um = np.full(flat_x.shape[0], np.nan)
+    v_um = np.full(flat_x.shape[0], np.nan)
     if mask.any():
-        Xv = torch.tensor(Xf[mask], dtype=torch.float32, device=DEVICE)
-        Yv = torch.tensor(Yf[mask], dtype=torch.float32, device=DEVICE)
-        Tv = torch.tensor(Tf[mask], dtype=torch.float32, device=DEVICE)
-        
+        coords = torch.tensor(
+            np.hstack([flat_x[mask], flat_y[mask], flat_t[mask]]),
+            dtype=torch.get_default_dtype(),
+        )
         with torch.no_grad():
-            T_s, u_s, v_s = model(Xv, Yv, Tv)
-        
-        T_out[mask] = (T_REF + T_s.cpu().numpy().flatten() * DT_REF) - 273.15
-        U_out[mask] = u_s.cpu().numpy().flatten() * U_REF * 1e6
-        V_out[mask] = v_s.cpu().numpy().flatten() * U_REF * 1e6
-    
-    XX_mm = XX_s * L_REF * 1e3
-    YY_mm = YY_s * L_REF * 1e3
-    
-    return (XX_mm, YY_mm,
-            T_out.reshape(resolution, resolution),
-            U_out.reshape(resolution, resolution),
-            V_out.reshape(resolution, resolution))
+            pred = net(coords)
+        temperature[mask] = (T_REF + pred[:, 0].cpu().numpy() * DT_REF) - 273.15
+        u_um[mask] = pred[:, 1].cpu().numpy() * U_REF * 1e6
+        v_um[mask] = pred[:, 2].cpu().numpy() * U_REF * 1e6
+
+    shape = (resolution, resolution)
+    return (
+        XX * L_REF * 1e3,
+        YY * L_REF * 1e3,
+        temperature.reshape(shape),
+        u_um.reshape(shape),
+        v_um.reshape(shape),
+    )
+
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--checkpoint', type=str, required=True)
-    parser.add_argument('--field', action='store_true')
-    parser.add_argument('--time', type=float, required=True)
+    parser.add_argument("--checkpoint", required=True)
+    parser.add_argument("--field", action="store_true")
+    parser.add_argument("--time", type=float, required=True)
     args = parser.parse_args()
-    
-    print(f"\nLoading model from: {args.checkpoint}")
-    model = load_model(args.checkpoint)
-    print("✓ Model loaded\n")
-    
-    if args.field:
-        print(f"Generating field at t = {args.time} s...")
-        XX, YY, T_g, U_g, V_g = predict_field(model, args.time)
-        
-        fig, axes = plt.subplots(1, 3, figsize=(18, 6))
-        
-        cf0 = axes[0].contourf(XX, YY, T_g, levels=50, cmap='hot')
-        axes[0].set_title(f'Temperature (°C) at t={args.time}s')
-        plt.colorbar(cf0, ax=axes[0])
-        
-        cf1 = axes[1].contourf(XX, YY, U_g, levels=50, cmap='RdBu_r')
-        axes[1].set_title(f'u-displacement (µm) at t={args.time}s')
-        plt.colorbar(cf1, ax=axes[1])
-        
-        cf2 = axes[2].contourf(XX, YY, V_g, levels=50, cmap='RdBu_r')
-        axes[2].set_title(f'v-displacement (µm) at t={args.time}s')
-        plt.colorbar(cf2, ax=axes[2])
-        
-        for ax in axes:
-            ax.set_xlabel('x (mm)')
-            ax.set_ylabel('y (mm)')
-            ax.set_aspect('equal')
-        
-        plt.tight_layout()
-        filename = f'inference_t{args.time:.0f}s.png'
-        plt.savefig(filename, dpi=150)
-        print(f"✓ Plot saved: {filename}\n")
 
-if __name__ == '__main__':
+    net = load_model(args.checkpoint)
+    if not args.field:
+        print("Pass --field to write a contour plot.")
+        return
+
+    import matplotlib.pyplot as plt
+
+    XX, YY, temperature, u_um, v_um = predict_field(net, args.time)
+    fig, axes = plt.subplots(1, 3, figsize=(18, 6))
+    panels = (
+        (temperature, "hot", f"Temperature (C) at t={args.time}s"),
+        (u_um, "RdBu_r", f"u-displacement (um) at t={args.time}s"),
+        (v_um, "RdBu_r", f"v-displacement (um) at t={args.time}s"),
+    )
+    for axis, (field, cmap, title) in zip(axes, panels):
+        contour = axis.contourf(XX, YY, field, levels=50, cmap=cmap)
+        axis.set_title(title)
+        fig.colorbar(contour, ax=axis)
+        axis.set_xlabel("x (mm)")
+        axis.set_ylabel("y (mm)")
+        axis.set_aspect("equal")
+    plt.tight_layout()
+    filename = f"inference_t{args.time:.0f}s.png"
+    plt.savefig(filename, dpi=150)
+    print(f"Plot saved: {filename}")
+
+
+if __name__ == "__main__":
     main()
