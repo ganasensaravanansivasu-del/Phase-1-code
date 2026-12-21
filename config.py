@@ -1,232 +1,177 @@
+"""Constants, geometry, and training settings for the W/Cu monoblock PINN.
+
+The latest master formulation uses one network for (T*, u*, v*), a half-height
+domain y ∈ [-14, 14] mm, top-surface heat flux only, and insulated bottom and
+right walls.
 """
-=============================================================================
-config.py — All constants, reference scales, and hyperparameters
-=============================================================================
-"""
 
-import numpy as np
+RANDOM_SEED = 42
 
-# ─────────────────────────────────────────────────────────────────────────────
-# DEVICE
-# ─────────────────────────────────────────────────────────────────────────────
-import torch
-DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+# ---------------------------------------------------------------------------
+# Geometry (metres)
+# ---------------------------------------------------------------------------
+R_INNER = 6.0e-3
+R_CuCrZr = 7.5e-3
+R_Cu = 8.25e-3
+R_FGM1 = 9.0e-3
+R_FGM2 = 9.75e-3
+R_FGM3 = 10.5e-3
 
-# GPU-specific settings
-if torch.cuda.is_available():
-    torch.backends.cuda.matmul.allow_tf32 = True   # faster matmul on Ampere+
-    torch.backends.cudnn.allow_tf32      = True
+X_MAX = 14.0e-3
+Y_MIN = -14.0e-3
+Y_MAX = 14.0e-3
 
-# ─────────────────────────────────────────────────────────────────────────────
-# PHYSICAL CONSTANTS
-# ─────────────────────────────────────────────────────────────────────────────
-Q_FLUX    = 10.0e6          # W/m²  — heat flux on top and bottom surfaces
-T_INIT    = 293.15          # K     — initial temperature (20°C, stress-free)
-T_COOL    = 373.15          # K     — coolant temperature (100°C)
-T_ENV     = 473.15          # K     — radiation environment temperature (200°C)
-EMISSIVITY = 0.3            # —     — W surface emissivity
-SIGMA_SB  = 5.67e-8         # W/(m²·K⁴) — Stefan-Boltzmann constant
+INTERFACE_RADII = (R_CuCrZr, R_Cu, R_FGM1, R_FGM2, R_FGM3)
 
-# ─────────────────────────────────────────────────────────────────────────────
-# GEOMETRY  (all in metres)
-# ─────────────────────────────────────────────────────────────────────────────
-mm = 1e-3
+# ---------------------------------------------------------------------------
+# Reference scales
+# ---------------------------------------------------------------------------
+L_REF = 14.0e-3
+T_REF = 293.0
+DT_REF = 1500.0
+K_REF = 200.0
+RHO_REF = 15000.0
+CP_REF = 200.0
+E_REF = 2.0e11
+ALPHA_REF = 1.0e-5
+U_REF = ALPHA_REF * DT_REF * L_REF
 
-X_MIN, X_MAX =  0.0,        14.0 * mm   # half width
-Y_MIN, Y_MAX = -28.0 * mm,  28.0 * mm   # full height
-T_MIN, T_MAX =  0.0,        10.0        # seconds
+# Time scale chosen so that the Fourier number equals 1.
+t_REF = (RHO_REF * CP_REF * L_REF**2) / K_REF
 
-R_INNER  = 6.00  * mm   # cooling channel wall (inner radius)
-R_CuCrZr = 7.50  * mm   # CuCrZr outer radius
-R_Cu     = 8.25  * mm   # OFHC-Cu outer radius
-R_FGM1   = 9.00  * mm   # FGM-1 (25%W) outer radius
-R_FGM2   = 9.75  * mm   # FGM-2 (50%W) outer radius
-R_FGM3   = 10.50 * mm   # FGM-3 (75%W) outer radius
-# r > R_FGM3 : W armor
-
-# ─────────────────────────────────────────────────────────────────────────────
-# REFERENCE SCALES FOR NON-DIMENSIONALIZATION
-# ─────────────────────────────────────────────────────────────────────────────
-L_REF   = 14.0  * mm          # m        — half width (x* ∈ [0,1])
-K_REF   = 173.0               # W/(m·K)  — W thermal conductivity at 293K
-E_REF   = 3.98e11             # Pa       — W Young's modulus at 293K
-ALPHA_REF = 17.0e-6           # 1/K      — Cu CTE at 293K (drives mismatch)
-RHO_REF = 19250.0             # kg/m³    — W density at 293K
-CP_REF  = 132.0               # J/(kg·K) — W specific heat at 293K
-T_REF   = T_INIT              # K        — reference temperature
-t_REF   = T_MAX               # s        — total simulation time (10s) → t* ∈ [0,1]
-
-# Derived reference scales
-DT_REF  = Q_FLUX * L_REF / K_REF               # K       — temperature rise scale
-U_REF   = ALPHA_REF * DT_REF * L_REF           # m       — displacement scale
-SIG_REF = E_REF * ALPHA_REF * DT_REF           # Pa      — stress scale
-
-# Dimensionless numbers
-FO      = K_REF * t_REF / (RHO_REF * CP_REF * L_REF**2)   # Fourier number
-FO_INV  = 1.0 / FO                                          # 1/Fo coefficient in thermal PDE
-
-# Radiation coefficient (dimensionless)
-R_RAD   = EMISSIVITY * SIGMA_SB * DT_REF**3 / (K_REF / L_REF)
-
-# Dimensionless temperatures
-T_COOL_STAR = (T_COOL - T_REF) / DT_REF        # dimensionless coolant temp
-T_ENV_STAR  = (T_ENV  - T_REF) / DT_REF        # dimensionless env temp
-C0          = T_REF / DT_REF                    # T_ref / DT_ref
-C_ENV       = T_ENV / DT_REF                    # T_env / DT_ref (for radiation)
-
-# Dimensionless geometry
-R_INNER_STAR  = R_INNER  / L_REF
+R_INNER_STAR = R_INNER / L_REF
 R_CuCrZr_STAR = R_CuCrZr / L_REF
-R_Cu_STAR     = R_Cu     / L_REF
-R_FGM1_STAR   = R_FGM1   / L_REF
-R_FGM2_STAR   = R_FGM2   / L_REF
-R_FGM3_STAR   = R_FGM3   / L_REF
+R_Cu_STAR = R_Cu / L_REF
+R_FGM1_STAR = R_FGM1 / L_REF
+R_FGM2_STAR = R_FGM2 / L_REF
+R_FGM3_STAR = R_FGM3 / L_REF
+INTERFACE_RADII_STAR = (
+    R_CuCrZr_STAR, R_Cu_STAR, R_FGM1_STAR, R_FGM2_STAR, R_FGM3_STAR
+)
 
-X_MAX_STAR    = X_MAX / L_REF      # = 1.0
-Y_MIN_STAR    = Y_MIN / L_REF      # = -2.0
-Y_MAX_STAR    = Y_MAX / L_REF      # = +2.0
+X_MAX_STAR = X_MAX / L_REF       # 1.0
+Y_MIN_STAR = Y_MIN / L_REF       # -1.0
+Y_MAX_STAR = Y_MAX / L_REF       # +1.0
 
-# ─────────────────────────────────────────────────────────────────────────────
-# NEURAL NETWORK HYPERPARAMETERS
-# ─────────────────────────────────────────────────────────────────────────────
-HIDDEN_LAYERS  = 5
-HIDDEN_NEURONS = 64
-DROPOUT_RATE   = 0.0          # set to 0 — removed as decided
+# ---------------------------------------------------------------------------
+# Boundary data
+# ---------------------------------------------------------------------------
+Q_TOP = 10.0e6
+T_COOL = 293.0
+T_COOL_STAR = (T_COOL - T_REF) / DT_REF
+Q_TOP_STAR = Q_TOP * L_REF / (K_REF * DT_REF)
+FO_INV = 1.0
 
-# Multi-scale Fourier Feature parameters
-FF_SIGMA       = [1.0, 5.0, 10.0]   # frequency scales
-FF_FEATURES    = 128                  # number of features per scale
-# Input size = 2 * FF_FEATURES * len(FF_SIGMA) = 768
+T_MAX = 10.0
+T_STAR_MAX = T_MAX / t_REF
 
-# ─────────────────────────────────────────────────────────────────────────────
-# TRAINING HYPERPARAMETERS
-# ─────────────────────────────────────────────────────────────────────────────
-N_EPOCHS_TOTAL  = 20000
-N_EPOCHS_ADAM   = 15000       # Adam phase
-N_EPOCHS_LBFGS  = 5000        # L-BFGS phase
+# ---------------------------------------------------------------------------
+# Network
+# ---------------------------------------------------------------------------
+HIDDEN_LAYERS = 4
+HIDDEN_NEURONS = 96
+DROPOUT_RATE = 0.1
+FF_SIGMA = [1.0, 5.0, 10.0]
+FF_FEATURES = 96                 # embedding dim = 2 * 96 * 3 = 576
 
-LR_ADAM         = 1e-3
-LR_ADAM_MIN     = 1e-6
-WEIGHT_DECAY    = 0.0         # L2 removed as decided
+# ---------------------------------------------------------------------------
+# Collocation
+# ---------------------------------------------------------------------------
+N_INTERIOR = 20000
+N_IC = 2000
+N_BC_TOP = 800
+N_BC_BOTTOM = 800
+N_BC_INNER = 1000
+N_BC_LEFT = 600
+N_BC_RIGHT = 600
+N_INTERFACE = 500
+N_VALIDATION = 1000
+PDE_BATCH_SIZE = 2000
 
-# Cosine annealing (Adam phase only)
-T_COSINE        = N_EPOCHS_ADAM   # full cosine period over Adam phase
+INTERFACE_BIAS_FRACTION = 0.40
+INTERFACE_ZONE_WIDTH = 0.015
 
-# ─────────────────────────────────────────────────────────────────────────────
-# CURRICULUM LEARNING STAGES — PHASE A (THERMAL) and PHASE B (ELASTIC)
-# ─────────────────────────────────────────────────────────────────────────────
-# Phase A: Thermal network training only
-CURRICULUM_STAGES_A = {
-    1: {'start': 0,     'end': 3000,  'losses': ['ic', 'thermal_bc']},
-    2: {'start': 3000,  'end': 8000,  'losses': ['ic', 'thermal_bc', 'thermal_pde']},
-    3: {'start': 8000,  'end': 15000, 'losses': ['ic', 'thermal_bc', 'thermal_pde']},  # Early stopping active
-    4: {'start': 15000, 'end': 20000, 'losses': ['ic', 'thermal_bc', 'thermal_pde']},  # L-BFGS phase
+# ---------------------------------------------------------------------------
+# Training
+# ---------------------------------------------------------------------------
+N_EPOCHS_ADAM = 15000
+N_EPOCHS_LBFGS = 2000
+N_EPOCHS_TOTAL = N_EPOCHS_ADAM + N_EPOCHS_LBFGS
+
+LR_ADAM = 1e-3
+LR_ADAM_MIN = 1e-5
+WEIGHT_DECAY = 1e-4
+GRAD_CLIP_NORM = 1.0
+
+SWA_START = 12000
+SWA_LR = 5e-5
+SWA_FREQ = 100
+N_ADAM_AFTER_SWA = 100
+
+CURRICULUM_STAGES = {
+    1: {"start": 1, "end": 3000, "losses": ["ic", "thermal_bc", "elastic_bc"]},
+    2: {"start": 3000, "end": 8000, "losses": ["ic", "thermal_bc", "elastic_bc", "thermal_pde", "elastic_pde"]},
+    3: {"start": 8000, "end": 15000, "losses": ["ic", "thermal_bc", "elastic_bc", "thermal_pde", "elastic_pde", "interface"]},
+    4: {"start": 15000, "end": 17000, "losses": ["ic", "thermal_bc", "elastic_bc", "thermal_pde", "elastic_pde", "interface"]},
 }
 
-# Phase B: Elastic network training using frozen thermal predictions
-CURRICULUM_STAGES_B = {
-    1: {'start': 0,     'end': 3000,  'losses': ['elastic_bc']},
-    2: {'start': 3000,  'end': 8000,  'losses': ['elastic_bc', 'elastic_pde']},
-    3: {'start': 8000,  'end': 15000, 'losses': ['elastic_bc', 'elastic_pde', 'interface']},  # Early stopping active
-    4: {'start': 15000, 'end': 20000, 'losses': ['elastic_bc', 'elastic_pde', 'interface']},  # L-BFGS phase
-}
+VAL_EVAL_EVERY = 10
 
-# ─────────────────────────────────────────────────────────────────────────────
-# VALIDATION AND EARLY STOPPING
-# ─────────────────────────────────────────────────────────────────────────────
-N_VALIDATION      = 2000       # number of validation points
-VALIDATION_EVERY  = 50         # evaluate validation every N epochs
-EARLY_STOP_PATIENCE = 500      # stop if no improvement for N epochs (only in Stage 3)
-EARLY_STOP_MIN_DELTA = 1e-6    # minimum improvement to count as improvement
-EARLY_STOP_LOSS_THRESHOLD = 1e-2  # stop if both training and validation loss < this value
+STAGE1_LOSS_THRESHOLD = 5e-3
+STAGE1_RATIO_THRESHOLD = 7.0
 
-# ─────────────────────────────────────────────────────────────────────────────
-# INTERFACE-BIASED SAMPLING (Fixed Dataset)
-# ─────────────────────────────────────────────────────────────────────────────
-# No additional parameters needed - interface biasing is done during initial sampling
+STAGE2_LOSS_THRESHOLD = 1e-3
+STAGE2_RATIO_THRESHOLD = 7.0
+STAGE2_CONVERGE_EPOCHS = 10
 
-# ─────────────────────────────────────────────────────────────────────────────
-# INTERFACE LOSS NORMALIZATION
-# ─────────────────────────────────────────────────────────────────────────────
-INTERFACE_NORM_WARMUP = 500          # warmup epochs before normalization activates
-INTERFACE_NORM_EPSILON = 1e-6        # epsilon to prevent division by zero
+LBFGS_LOSS_THRESHOLD = 5e-5
+LBFGS_RATIO_THRESHOLD = 7.0
+LBFGS_CONVERGE_EPOCHS = 10
 
-# ─────────────────────────────────────────────────────────────────────────────
-# STOCHASTIC WEIGHT AVERAGING (SWA)
-# ─────────────────────────────────────────────────────────────────────────────
-SWA_START       = 12000       # start SWA at this epoch
-SWA_FREQ        = 100         # update SWA weights every N epochs
-SWA_LR          = 5e-4        # SWA learning rate
-N_ADAM_AFTER_SWA = 100        # 100 Adam steps after SWA before L-BFGS
+INTERFACE_NORM_WARMUP = 500
+INTERFACE_NORM_EPSILON = 1e-6
 
-# ─────────────────────────────────────────────────────────────────────────────
-# COLLOCATION POINT COUNTS
-# ─────────────────────────────────────────────────────────────────────────────
-N_INTERIOR      = 8000        # interior PDE points
-N_IC            = 2000        # initial condition points
-N_BC_TOP        = 400         # top surface (heat flux)
-N_BC_BOTTOM     = 400         # bottom surface (heat flux)
-N_BC_INNER      = 600         # inner semicircular wall (convection)
-N_BC_LEFT       = 400         # left symmetry plane (x=0)
-N_BC_RIGHT      = 400         # right edge (radiation)
-N_INTERFACE     = 500         # points per interface × 5 interfaces
+SAVE_EVERY = 50
+CKPT_DIR = "checkpoints"
+RESULTS_DIR = "./results"
+FIELD_TIMES = (0.0, 2.0, 4.0, 6.0, 8.0, 10.0)
 
-# ─────────────────────────────────────────────────────────────────────────────
-# ADAPTIVE SAMPLING
-# ─────────────────────────────────────────────────────────────────────────────
-ADAPTIVE_SAMPLING_EVERY = 500   # recompute importance weights every N epochs
-ADAPTIVE_ALPHA          = 0.7   # blending: weight = α·residual + (1-α)·uniform
 
-# ─────────────────────────────────────────────────────────────────────────────
-# REPRODUCIBILITY
-# ─────────────────────────────────────────────────────────────────────────────
-RANDOM_SEED = 42              # fixed seed for reproducibility
-
-# ─────────────────────────────────────────────────────────────────────────────
-# LOGGING & SAVING
-# ─────────────────────────────────────────────────────────────────────────────
-PRINT_EVERY     = 500
-SAVE_EVERY      = 50
-RESULTS_DIR     = './pinn_results'
-CKPT_DIR        = './pinn_checkpoints'
-
-# ─────────────────────────────────────────────────────────────────────────────
-# PRINT SUMMARY
-# ─────────────────────────────────────────────────────────────────────────────
 def print_config():
-    print("=" * 65)
-    print("  PINN Configuration Summary")
-    print("=" * 65)
-    print(f"  Device              : {DEVICE}")
-    if torch.cuda.is_available():
-        props = torch.cuda.get_device_properties(0)
-        print(f"  GPU                 : {torch.cuda.get_device_name(0)}")
-        print(f"  VRAM                : {props.total_memory / 1e9:.1f} GB")
-    else:
-        print(f"  WARNING             : No GPU detected — training will be slow!")
-    print(f"  Domain              : x* ∈ [0,1], y* ∈ [-2,+2], t* ∈ [0,1]")
-    print(f"\n  --- Reference Scales ---")
-    print(f"  L_ref               : {L_REF*1e3:.1f} mm")
-    print(f"  ΔT_ref              : {DT_REF:.2f} K")
-    print(f"  t_ref               : {t_REF:.1f} s  → t* ∈ [0, 1]")
-    print(f"  u_ref               : {U_REF*1e6:.4f} µm")
-    print(f"  σ_ref               : {SIG_REF:.4e} Pa")
-    print(f"\n  --- Dimensionless Numbers ---")
-    print(f"  Fourier number (Fo) : {FO:.5f}")
-    print(f"  1/Fo                : {FO_INV:.3f}")
-    print(f"  R_rad               : {R_RAD:.4e}")
-    print(f"  T*_cool             : {T_COOL_STAR:.5f}")
-    print(f"  T*_env              : {T_ENV_STAR:.5f}")
-    print(f"  C0 (Tref/ΔTref)     : {C0:.5f}")
-    print(f"  C_env (Tenv/ΔTref)  : {C_ENV:.5f}")
-    print(f"\n  --- Network ---")
-    print(f"  Fourier scales (σ)  : {FF_SIGMA}")
-    print(f"  Fourier features    : {FF_FEATURES} per scale")
-    print(f"  Hidden layers       : {HIDDEN_LAYERS} × {HIDDEN_NEURONS}")
-    print(f"\n  --- Training ---")
-    print(f"  Total epochs        : {N_EPOCHS_TOTAL}")
-    print(f"  Adam epochs         : {N_EPOCHS_ADAM}")
-    print(f"  L-BFGS epochs       : {N_EPOCHS_LBFGS}")
-    print(f"  Adaptive α          : {ADAPTIVE_ALPHA}")
-    print(f"  Adaptive every      : {ADAPTIVE_SAMPLING_EVERY} epochs")
-    print("=" * 65)
+    print("\n" + "=" * 70)
+    print("  PINN CONFIGURATION (DeepXDE rewrite of the latest master code)")
+    print("=" * 70)
+    print(f"  X domain: [0, {X_MAX * 1e3:.1f}] mm")
+    print(f"  Y domain: [{Y_MIN * 1e3:.1f}, {Y_MAX * 1e3:.1f}] mm")
+    print("  Dimensionless: x* ∈ [0, 1], y* ∈ [-1, +1]")
+    print(f"  Top heat flux: {Q_TOP / 1e6:.1f} MW/m²   Q* = {Q_TOP_STAR:.4f}")
+    print("  Bottom / right: insulated")
+    print("  Left: symmetry")
+    print(f"  Inner wall: convection, T_cool = {T_COOL:.0f} K")
+    print(f"  Network: {HIDDEN_LAYERS} × {HIDDEN_NEURONS}, dropout {DROPOUT_RATE:.0%}")
+    print(f"  Fourier features: {len(FF_SIGMA)} scales × {FF_FEATURES}")
+    print(f"  Interior points: {N_INTERIOR:,}  (PDE batch {PDE_BATCH_SIZE:,})")
+    print("  Time sampling: 50% in 0–2 s, 30% in 2–4 s, 20% in 4–10 s")
+    print(f"  t_ref = {t_REF:.3f} s,  t* max = {T_STAR_MAX:.3f}")
+    print("=" * 70 + "\n")
+
+
+def smoke_overrides():
+    """Reduced sizes for a short verification run."""
+    return {
+        "N_INTERIOR": 64,
+        "N_IC": 16,
+        "N_BC_TOP": 8,
+        "N_BC_BOTTOM": 8,
+        "N_BC_INNER": 12,
+        "N_BC_LEFT": 8,
+        "N_BC_RIGHT": 8,
+        "N_INTERFACE": 8,
+        "N_VALIDATION": 16,
+        "PDE_BATCH_SIZE": 32,
+        "N_EPOCHS_ADAM": 2,
+        "N_EPOCHS_LBFGS": 0,
+        "SWA_START": 10**9,
+        "SAVE_EVERY": 10**9,
+        "VAL_EVAL_EVERY": 1,
+    }
